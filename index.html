@@ -3,9 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://openrouter.ai https://api.anthropic.com https://api.openai.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
   <title>Career Launchpad: skills, jobs and applications</title>
-  <meta name="description" content="A free, private job search toolkit for IT and cybersecurity students: skills bank, job match, AI prompt builder, application tracker and dashboard.">
-  <meta name="claude:search" content="A job search app for IT and cybersecurity students. Students build a skills bank and experience log, save job postings, check keyword matches, build AI prompts to tailor resumes, and track applications on a dashboard with a funnel and weekly chart. Like a personal job tracker and resume helper in one page.">
+  <meta name="description" content="A free, private job search coach for IT and cybersecurity students: upload your resume, chat with an AI coach using your own key, build a skills bank, match jobs and track applications.">
+  <meta name="claude:search" content="A job search app for IT and cybersecurity students with a built-in AI career coach chat. Students upload resumes (PDF, Word or text), chat with an AI using their own free or paid key to build a skills bank, check job fit, tailor resumes, write cover letters and practice interviews, then track applications on a dashboard. Like a personal career coach, job tracker and resume helper in one page.">
   <link rel="stylesheet" href="assets/styles.css">
 </head>
 <body>
@@ -13,15 +15,16 @@
   <header class="site-header">
     <div class="brand">
       <h1>Career Launchpad</h1>
-      <p class="tagline">Your skills bank, job matches and application tracker. Your data stays in a file you own.</p>
+      <p class="tagline">Your AI career coach, skills bank and application tracker. Your data stays in a file you own.</p>
     </div>
     <nav aria-label="Sections">
       <div role="tablist" id="tabs">
-        <button role="tab" id="tab-dashboard" aria-controls="panel-dashboard" aria-selected="true">Dashboard</button>
+        <button role="tab" id="tab-coach" aria-controls="panel-coach" aria-selected="true">Coach</button>
+        <button role="tab" id="tab-dashboard" aria-controls="panel-dashboard" aria-selected="false" tabindex="-1">Dashboard</button>
         <button role="tab" id="tab-skills" aria-controls="panel-skills" aria-selected="false" tabindex="-1">Skills</button>
         <button role="tab" id="tab-experience" aria-controls="panel-experience" aria-selected="false" tabindex="-1">Experience</button>
         <button role="tab" id="tab-jobs" aria-controls="panel-jobs" aria-selected="false" tabindex="-1">Jobs</button>
-        <button role="tab" id="tab-ai" aria-controls="panel-ai" aria-selected="false" tabindex="-1">AI helper</button>
+        <button role="tab" id="tab-ai" aria-controls="panel-ai" aria-selected="false" tabindex="-1">Copy-paste AI</button>
         <button role="tab" id="tab-data" aria-controls="panel-data" aria-selected="false" tabindex="-1">My data</button>
       </div>
     </nav>
@@ -34,15 +37,110 @@
   <div id="status" class="status" role="status" aria-live="polite"></div>
 
   <main id="main">
+    <!-- COACH -->
+    <section role="tabpanel" id="panel-coach" aria-labelledby="tab-coach">
+      <h2 class="visually-hidden">Coach</h2>
+      <div class="coach">
+        <div class="coach-side">
+          <section class="card side-card" id="ai-setup" aria-labelledby="ai-setup-title">
+            <div class="side-head">
+              <h3 id="ai-setup-title">Your AI</h3>
+              <span id="ai-badge" class="ai-badge">Not set up</span>
+            </div>
+            <p id="ai-summary" class="hint"></p>
+            <div id="ai-setup-body">
+              <fieldset class="provider-pick">
+                <legend>Which AI service?</legend>
+                <label class="choice"><input type="radio" name="ai-provider" value="openrouter"> <span><strong>OpenRouter</strong>, free models <span class="pill">Free</span></span></label>
+                <label class="choice"><input type="radio" name="ai-provider" value="anthropic"> <span><strong>Claude</strong> by Anthropic <span class="pill paid">Paid</span></span></label>
+                <label class="choice"><input type="radio" name="ai-provider" value="openai"> <span><strong>OpenAI</strong>, the company behind ChatGPT <span class="pill paid">Paid</span></span></label>
+              </fieldset>
+              <ol id="key-steps" class="key-steps"></ol>
+              <label>Your key
+                <input type="password" id="ai-key" autocomplete="off" spellcheck="false" placeholder="Paste your key here">
+              </label>
+              <label class="inline check"><input type="checkbox" id="ai-remember"> Remember my key on this device</label>
+              <p class="hint small-print">Leave this off on a shared or lab computer. When it's off, the key is forgotten when you close this tab.</p>
+              <div class="form-actions">
+                <button type="button" class="primary" id="ai-connect">Connect</button>
+                <button type="button" id="ai-forget" hidden>Forget my key</button>
+              </div>
+              <div id="ai-model-row" hidden>
+                <label>Model
+                  <select id="ai-model"></select>
+                </label>
+                <label class="inline check" id="ai-paid-row"><input type="checkbox" id="ai-show-paid"> Show paid models too</label>
+                <p id="ai-model-note" class="hint small-print"></p>
+              </div>
+              <p class="hint small-print">Your key goes only from this page to the AI company. It's never saved in your data file. <button type="button" class="link-button" data-goto="tab-ai">No key? Use Copy-paste AI instead.</button></p>
+            </div>
+            <button type="button" class="small" id="ai-change" hidden>Change AI settings</button>
+          </section>
+
+          <section class="card side-card" aria-labelledby="resume-title">
+            <h3 id="resume-title">Your resumes</h3>
+            <label class="dropzone" id="resume-drop">
+              <input type="file" id="resume-input" multiple accept=".pdf,.docx,.txt,.md,.rtf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain">
+              <span class="drop-title">Drop resumes here</span>
+              <span class="drop-sub">or <span class="fake-link">choose files</span>. PDF, Word (.docx) or text.</span>
+            </label>
+            <ul id="resume-list" class="resume-list"></ul>
+            <p class="hint small-print">Resumes are read on this computer. Before anything goes to your AI, your email, phone, street address and name are swapped for placeholders.</p>
+          </section>
+
+          <section class="card side-card" aria-labelledby="focus-title">
+            <h3 id="focus-title">Working on</h3>
+            <label class="visually-hidden" for="coach-job">Job you're working on</label>
+            <select id="coach-job"></select>
+            <div id="coach-job-match" class="coach-match"></div>
+            <details id="quick-job">
+              <summary>Add a job posting</summary>
+              <form id="quick-job-form" class="stack">
+                <label>Job title <input name="title" required></label>
+                <label>Company <input name="company" required></label>
+                <label>Link to posting <input name="url" type="url" placeholder="https://"></label>
+                <label>Paste the whole posting <textarea name="description" rows="5"></textarea></label>
+                <div class="form-actions"><button type="submit" class="primary">Save job</button></div>
+              </form>
+            </details>
+          </section>
+        </div>
+
+        <section class="chat" aria-labelledby="chat-title">
+          <div class="chat-head">
+            <div>
+              <h3 id="chat-title">Career coach</h3>
+              <p class="chat-sub" id="chat-sub">Ask anything about your job search.</p>
+            </div>
+            <div class="form-actions">
+              <button type="button" class="small" id="chat-download" title="Download this chat">Save chat</button>
+              <button type="button" class="small" id="chat-clear">New chat</button>
+            </div>
+          </div>
+          <div id="chat-log" class="chat-log" role="log" aria-live="polite" aria-relevant="additions" tabindex="0" aria-label="Chat with your career coach"></div>
+          <div id="chat-chips" class="chips" role="group" aria-label="Quick starts"></div>
+          <form id="chat-form" class="chat-form">
+            <label for="chat-input" class="visually-hidden">Message your coach</label>
+            <textarea id="chat-input" rows="2" placeholder="Message your coach. Press Enter to send, Shift+Enter for a new line."></textarea>
+            <div class="chat-buttons">
+              <button type="submit" class="primary" id="chat-send">Send</button>
+              <button type="button" id="chat-stop" hidden>Stop</button>
+            </div>
+          </form>
+          <p class="hint small-print chat-foot">AI makes mistakes. Check every skill, date and bullet before it goes on a resume. Nothing changes in your data until you press Apply.</p>
+        </section>
+      </div>
+    </section>
+
     <!-- DASHBOARD -->
-    <section role="tabpanel" id="panel-dashboard" aria-labelledby="tab-dashboard">
+    <section role="tabpanel" id="panel-dashboard" aria-labelledby="tab-dashboard" hidden>
       <h2>Dashboard</h2>
       <div id="welcome" class="card welcome" hidden>
         <h3>Start here</h3>
         <ol>
-          <li>Add your skills and experience, or paste your resume into the <strong>AI helper</strong> and use the <em>Skills interview</em> prompt.</li>
-          <li>Save jobs you find on the <strong>Jobs</strong> tab and paste in each job description.</li>
-          <li>Check your match, then build a tailored resume with the <strong>AI helper</strong>.</li>
+          <li>On the <strong>Coach</strong> tab, upload your resume and connect your AI (there's a free option).</li>
+          <li>Ask the coach to build your skills bank from your resume, or add skills and experience yourself.</li>
+          <li>Save jobs you find, then ask the coach to check your fit, tailor your resume and write a cover letter.</li>
           <li>Keep your data in a file you own: on <strong>My data</strong>, create or open your <code>career-data.json</code> file.</li>
         </ol>
         <p>Want to see how it looks first? <button type="button" class="link-button" data-action="load-sample">Load the example student</button></p>
@@ -206,8 +304,8 @@
 
     <!-- AI HELPER -->
     <section role="tabpanel" id="panel-ai" aria-labelledby="tab-ai" hidden>
-      <h2>AI helper</h2>
-      <p class="hint">This builds a prompt from your saved data. Copy it into any AI chat you use (ChatGPT, Claude, Copilot or another), or use the worksheets in the guides folder if you'd rather not use AI. Always check what the AI writes before you use it.</p>
+      <h2>Copy-paste AI</h2>
+      <p class="hint">No AI key? This builds a prompt from your saved data that you can copy into any AI chat you already use (Copilot, ChatGPT, Claude or another). If you'd rather not use AI at all, use the worksheets in the guides folder. Always check what the AI writes before you use it.</p>
       <div class="card form-grid">
         <label>What do you want help with?
           <select id="prompt-type"></select>
@@ -311,10 +409,12 @@
   </dialog>
 
   <footer class="site-footer">
-    <p>Career Launchpad has no account, no server and no tracking. Your data stays in your own file and browser. See the guides folder for the student guide, no-AI worksheet and privacy notes.</p>
+    <p>Career Launchpad has no account, no server and no tracking. Your data stays in your own file and browser. When you use the coach, your messages go straight from this page to the AI service you picked. See the guides folder for the student guide, no-AI worksheet and privacy notes.</p>
   </footer>
 
   <script src="assets/sample-data.js"></script>
+  <script src="assets/resume-reader.js"></script>
+  <script src="assets/ai.js"></script>
   <script src="assets/app.js"></script>
 </body>
 </html>

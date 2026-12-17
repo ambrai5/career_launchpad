@@ -2,7 +2,7 @@
 
 **Goal:** get an honest read on whether to apply.
 
-**How to use:** paste the whole job posting, then your skills and experience (the app's **AI helper** does this for you). Before you use AI, try the app's **Check my match** button on the Jobs tab. It runs a keyword check on your own device.
+**How to use:** paste the whole job posting, then your skills and experience (the app's **Coach** or **Copy-paste AI** tab does this for you). Before you use AI, try the app's **Check my match** button on the Jobs tab. It runs a keyword check on your own device.
 
 Tip: job postings are wish lists. If you meet most of the must-haves, apply.
 

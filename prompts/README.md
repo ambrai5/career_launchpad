@@ -1,8 +1,8 @@
 # Prompt pack
 
-These prompts work in any AI chat: ChatGPT, Claude, Microsoft Copilot, or whatever your school or job gives you. They don't depend on one company's tool.
+The app's **Coach** tab runs all of these for you in a built-in chat. These prompts are the copy-paste version, for when you don't have an AI key or the AI site is blocked. They work in any AI chat: ChatGPT, Claude, Microsoft Copilot, or whatever your school or job gives you. They don't depend on one company's tool.
 
-The **AI helper** tab in the app fills these in for you with your saved skills, experience and the job you pick. If you'd rather copy them by hand, open a file, copy everything in the box, and replace the parts in `[square brackets]`.
+The **Copy-paste AI** tab in the app fills these in for you with your saved skills, experience and the job you pick. If you'd rather copy them by hand, open a file, copy everything in the box, and replace the parts in `[square brackets]`.
 
 | Step | File | Use it when |
 |---|---|---|
@@ -13,7 +13,7 @@ The **AI helper** tab in the app fills these in for you with your saved skills, 
 | 5 | [05-cover-letter.md](05-cover-letter.md) | The posting asks for a cover letter |
 | 6 | [06-interview-practice.md](06-interview-practice.md) | You got an interview |
 
-**Want your AI to work on everything at once?** On the AI helper tab, press **Copy everything for my AI**. It copies your whole data file with rules the AI follows, so it can hand back an updated file. Paste the reply into Step 2 to review and apply the changes.
+**Want your AI to work on everything at once?** On the Copy-paste AI tab, press **Copy everything for my AI**. It copies your whole data file with rules the AI follows, so it can hand back an updated file. Paste the reply into Step 2 to review and apply the changes.
 
 ## Rules for using AI on your job search
 

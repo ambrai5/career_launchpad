@@ -1,6 +1,7 @@
 /* Career Launchpad
  * A no-server, no-account job search helper for students.
- * All data is kept in this browser's localStorage. Nothing is sent anywhere.
+ * Data is kept in the student's own career-data.json file, with a working copy in this browser.
+ * Nothing is sent anywhere, except chat messages the student sends to the AI service they picked (see ai.js).
  * Keep the prompt templates below in step with the files in /prompts.
  */
 (function () {
@@ -211,7 +212,7 @@ How to run it:
   let state = load();
 
   function emptyState() {
-    return { version: SCHEMA_VERSION, profile: { name: "", targetRoles: "", location: "", summary: "" }, skills: [], experiences: [], jobs: [] };
+    return { version: SCHEMA_VERSION, profile: { name: "", targetRoles: "", location: "", summary: "" }, skills: [], experiences: [], jobs: [], resumes: [], chat: [] };
   }
   function load() {
     try {
@@ -257,6 +258,13 @@ How to run it:
       description: str(j.description, 30000), notes: str(j.notes, 5000), updated: str(j.updated, 30) || new Date().toISOString(),
       history: arr(j.history).map(h => ({ status: STATUS_LABEL[h && h.status] ? h.status : "saved", date: str(h && h.date, 30) }))
     })).filter(j => j.title);
+    s.resumes = arr(data.resumes).map(r => ({
+      id: str(r && r.id, 60) || uid(), name: str(r && r.name, 200) || "Resume", text: str(r && r.text, 60000), added: str(r && r.added, 30) || new Date().toISOString()
+    })).filter(r => r.text).slice(0, 5);
+    s.chat = arr(data.chat).filter(m => m && typeof m === "object").map(m => ({
+      id: str(m.id, 60) || uid(), role: m.role === "assistant" ? "assistant" : "user", content: str(m.content, 40000), at: str(m.at, 30),
+      model: str(m.model, 120), note: str(m.note, 300), review: ["pending", "applied", "skipped"].includes(m.review) ? m.review : ""
+    })).filter(m => m.content).slice(-80);
     return s;
   }
   function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
@@ -295,6 +303,11 @@ How to run it:
   async function copyText(text, okMsg, selectEl) {
     try { await navigator.clipboard.writeText(text); announce(okMsg); }
     catch (e) {
+      if (selectEl === null) {
+        const ta = el("textarea", { class: "visually-hidden", "aria-hidden": "true" }); ta.value = text; document.body.append(ta); ta.select();
+        let ok = false; try { ok = document.execCommand("copy"); } catch (x) { /* ignore */ }
+        ta.remove(); announce(ok ? okMsg : "Your browser blocked copying. Use Download instead.", !ok); return;
+      }
       const t = selectEl || $("#prompt-output"); if (t.value !== text) t.value = text;
       t.focus(); t.select(); announce("Your browser blocked copying. The text is selected in the Your prompt box: press Ctrl+C (Cmd+C on a Mac).", true);
     }
@@ -357,7 +370,7 @@ How to run it:
 
   /* ---------- Rendering ---------- */
   function renderAll() {
-    renderDashboard(); renderSkills(); renderExperience(); renderJobs(); renderPromptJobs(); renderBoardLinks(); fillProfile();
+    renderDashboard(); renderSkills(); renderExperience(); renderJobs(); renderPromptJobs(); renderBoardLinks(); fillProfile(); renderCoach();
   }
 
   function renderDashboard() {
@@ -406,13 +419,16 @@ How to run it:
   function bars(rows, max, unit) {
     return el("div", { role: "list" }, rows.map(([label, n]) => el("div", { class: "bar-row", role: "listitem", "aria-label": `${label}: ${n}${unit ? " " + (n === 1 ? unit.replace(/s$/, "") : unit) : ""}` },
       el("span", { text: label, "aria-hidden": "true" }),
-      el("span", { class: "bar-track", "aria-hidden": "true" }, el("span", { class: "bar-fill", style: `width:${Math.round((n / max) * 100)}%;display:block` })),
+      el("span", { class: "bar-track", "aria-hidden": "true" }, barFill(Math.round((n / max) * 100))),
       el("span", { class: "val", text: String(n), "aria-hidden": "true" }))));
   }
 
+  // Widths are set through the style object, which the page's Content-Security-Policy allows (style attributes it doesn't).
+  function barFill(pct) { const f = el("span", { class: "bar-fill" }); f.style.width = pct + "%"; f.style.display = "block"; return f; }
+
   function renderSkills() {
     const list = $("#skill-list");
-    if (!state.skills.length) { list.replaceChildren(el("p", { class: "empty", text: "No skills yet. Add one above, or use the Skills interview in the AI helper." })); return; }
+    if (!state.skills.length) { list.replaceChildren(el("p", { class: "empty", text: "No skills yet. Add one above, or upload your resume on the Coach tab." })); return; }
     const groups = Object.keys(SKILL_CATS).map(cat => {
       const items = state.skills.filter(s => s.category === cat).sort((a, b) => a.name.localeCompare(b.name));
       if (!items.length) return null;
@@ -485,7 +501,7 @@ How to run it:
     if (!desc.trim()) { box.replaceChildren(el("p", { class: "empty", text: "Paste the job description first." })); return; }
     box.replaceChildren(el("div", { class: "card" },
       el("h3", { text: "Your match" }),
-      m.score == null ? el("p", { text: "I didn't find any common IT or security keywords in this posting. Try the Job fit check in the AI helper." }) :
+      m.score == null ? el("p", { text: "I didn't find any common IT or security keywords in this posting. Try Check my fit on the Coach tab." }) :
         el("p", { class: "match-score", text: `${m.score}% of the keywords I found are in your skills bank (${m.have.length} of ${m.found}).` }),
       m.have.length ? el("p", null, el("strong", { text: "You have: " }), m.have.map(k => el("span", { class: "tag have", text: k }))) : null,
       m.missing.length ? el("p", null, el("strong", { text: "Not in your bank yet: " }), m.missing.map(k => el("span", { class: "tag missing", text: k }))) : null,
@@ -611,7 +627,9 @@ How to run it:
     "skills[].category: technical | tool | certification | professional. skills[].level: learning | comfortable | strong.",
     "experiences[].type: class-lab | job | internship | home-lab | ctf | volunteer | certification | military. start/end: YYYY-MM (empty end means current). bullets and skills are arrays of strings.",
     "jobs[].status: saved | applied | auto_rejected | screening | interviewing | offer | accepted | rejected | no_response | withdrawn. interest: 1-5. dateApplied and followUp: YYYY-MM-DD.",
-    "Never add skills, experience or results the student didn't provide. Don't put phone numbers, addresses or other people's personal information in this file."
+    "resumes[]: the text of resumes the student uploaded {id, name, text, added}. They can include the student's own contact details, so keep this file private.",
+    "chat[]: the student's conversation with the Career Launchpad coach {id, role: user | assistant, content, at, model, note, review}.",
+    "Never add skills, experience or results the student didn't provide. Don't put other people's personal information in this file."
   ];
   let fileHandle = null, fileWriteTimer = null, fileLastModified = 0;
   let meta = loadMeta();
@@ -622,7 +640,7 @@ How to run it:
   function fileText() {
     return JSON.stringify({ about: SCHEMA_NOTES, savedAt: new Date().toISOString(), ...state }, null, 2);
   }
-  function hasData(s) { return !!((s || state).skills.length || (s || state).experiences.length || (s || state).jobs.length); }
+  function hasData(s) { s = s || state; return !!(s.skills.length || s.experiences.length || s.jobs.length || (s.resumes && s.resumes.length)); }
 
   // Remember the file between visits (Chrome and Edge keep file handles in IndexedDB).
   function idb(mode, fn) {
@@ -663,7 +681,7 @@ How to run it:
   function canonical(s) { return normalize(JSON.parse(JSON.stringify(s))); }
   function sameData(a, b) {
     a = canonical(a); b = canonical(b);
-    const strip = s => JSON.stringify({ profile: s.profile, skills: s.skills, experiences: s.experiences, jobs: s.jobs });
+    const strip = s => JSON.stringify({ profile: s.profile, skills: s.skills, experiences: s.experiences, jobs: s.jobs, resumes: s.resumes, chat: s.chat });
     return strip(a) === strip(b);
   }
   async function connect(h, fromFile) {
@@ -767,7 +785,9 @@ How to run it:
 
   /* ---------- Round trip with any AI ---------- */
   function aiBundle() {
-    const forAi = { about: SCHEMA_NOTES, ...state, profile: { ...state.profile, name: "" } };
+    // Resumes and the coach chat stay out of the copy-paste bundle; they're long and it doesn't need them.
+    const { resumes, chat, ...rest } = state;
+    const forAi = { about: SCHEMA_NOTES.filter(n => !/^(resumes|chat)\[\]/.test(n)), ...rest, profile: { ...state.profile, name: "" } };
     return `Below is my job search data from Career Launchpad, as JSON. Help me with the request at the end.
 
 Rules:
@@ -807,6 +827,7 @@ My request: [Replace this with what you want, for example: "Interview me one que
     if (!raw) { box.replaceChildren(el("p", { class: "empty", text: "I couldn't find the data in that reply. Ask your AI: \"Please give me the complete updated data as one JSON code block.\"" })); return; }
     const incoming = normalize(raw);
     if (!incoming.profile.name) incoming.profile.name = state.profile.name; // the name never goes to the AI
+    incoming.resumes = state.resumes; incoming.chat = state.chat; // these aren't in the bundle, so keep them
     // Items the AI added without an id got a new one in normalize(); keep jobs' "updated" fresh when they changed.
     const current = canonical(state);
     const sections = [
@@ -853,6 +874,817 @@ My request: [Replace this with what you want, for example: "Interview me one que
     state = data; save(); renderAll(); announce(`Loaded your data from ${source}.`);
   }
 
+  /* ---------- Coach: resumes and the built-in AI chat ----------
+   * The student's own AI key is handled in ai.js and never touches state, the data file or exports.
+   * Everything the AI proposes to save comes back as a career-update block and waits for the student's review. */
+  const AI = window.CareerAI;
+  const RR = window.ResumeReader;
+  const MAX_RESUMES = 5, MAX_CHAT = 80, SEND_LAST = 20;
+  const POSTING_LEAD = "Here's a job posting I'm interested in. Save it to my jobs and tell me how well I fit:";
+  const PRICE_NOTES = {
+    "claude-haiku-5-5": "about $0.10 in and $0.50 out per million tokens, the cheapest",
+    "claude-sonnet-5-5": "about $2 in and $10 out per million tokens",
+    "claude-opus-5-5": "about $4 in and $20 out per million tokens, the most capable"
+  };
+  const QUICK = [
+    { id: "build", label: "Build my skills bank from my resume", needs: "resume",
+      msg: () => "Read my resume and build my skills bank and experience log from it. Propose the skills and experiences for me to review, then ask me about anything that's unclear or missing, one question at a time." },
+    { id: "interview", label: "Interview me to find more skills",
+      msg: () => "Interview me, one question at a time, to find skills and experience I haven't listed yet. Start with things students often forget, like class labs, home labs, CTFs and help-desk-style work at any job. When we find something worth saving, propose it for me to review." },
+    { id: "roles", label: "What jobs fit me?",
+      msg: () => "Based on my skills and experience, which entry-level job titles should I search for? Give me 3 to 5 titles, why each fits me, what I'm missing for each, and the search words to use on job boards." },
+    { id: "posting", label: "Add a job posting", fill: POSTING_LEAD + "\n\n" },
+    { id: "fit", label: "Check my fit", needs: "job",
+      msg: j => `How well do I fit the ${j.title} job at ${j.company}? Be honest: give a fit rating (strong, possible or stretch), the must-haves I meet with my proof, the must-haves I'm missing and whether each is a dealbreaker, and one thing I could learn or build in the next two weeks.` },
+    { id: "tailor", label: "Tailor my resume", needs: "job",
+      msg: j => `Write me a one-page resume tailored to the ${j.title} job at ${j.company}, using only my real experience and the posting's wording where it truly matches. After the resume, list what you changed and any questions you have for me.` },
+    { id: "cover", label: "Write a cover letter", needs: "job",
+      msg: j => `Help me write a short cover letter (under 250 words) for the ${j.title} job at ${j.company}. If you don't know why I want this job, ask me first.` },
+    { id: "practice", label: "Practice an interview", needs: "job",
+      msg: j => `Run a mock interview with me for the ${j.title} job at ${j.company}. Ask one question at a time and wait for my answer. After each answer, give short feedback and a stronger version using the STAR method with only my facts. After 6 questions, give me my top 3 things to practice.` },
+    { id: "update", label: "Update my applications",
+      msg: () => "I want to update where my job applications stand. Ask me about each job that's still open, one at a time, then propose the status changes and follow-up dates for me to review." }
+  ];
+
+  let busy = false, controller = null, modelCache = {};
+
+  /* ---------- Privacy: swap contact details for placeholders before anything is sent ---------- */
+  function redactor() {
+    const names = [];
+    const n = (state.profile.name || "").trim();
+    if (n.length >= 3) {
+      names.push(n);
+      const parts = n.split(/\s+/);
+      if (parts.length >= 2) names.push(parts[parts.length - 1] + ", " + parts.slice(0, -1).join(" "));
+    }
+    return text => {
+      let t = String(text || "");
+      t = t.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[Email]");
+      t = t.replace(/(?:\+?1[\s.-]?)?\(?\b\d{3}\)?[\s.-]?\d{3}[\s.-]\d{4}\b/g, "[Phone]");
+      t = t.replace(/\(\d{3}\)\s?\d{3}[\s.-]?\d{4}\b/g, "[Phone]");
+      t = t.replace(/(?:https?:\/\/)?(?:www\.)?linkedin\.com\/in\/[^\s)\]]+/gi, "[LinkedIn]");
+      t = t.replace(/\b\d{1,6}\s+(?:[NSEW]\.?\s+)?(?:[A-Z][a-z]+\.?\s+){1,3}(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Way|Ct|Court|Pl|Place|Pkwy|Parkway|Cir|Circle|Trl|Trail|Hwy|Highway)\b\.?(?:,?\s*(?:Apt|Unit|Suite|#)\.?\s*[\w-]+)?/g, "[Address]");
+      for (const nm of names) t = t.replace(new RegExp(escapeRe(nm), "gi"), "[Your Name]");
+      return t;
+    };
+  }
+  // The first line of most resumes is the student's name. Use it so the name stays out of what goes to the AI.
+  function guessName(text) {
+    const first = (text || "").split("\n").map(l => l.trim()).find(Boolean) || "";
+    if (first.length > 40 || /\d|@|resume|curriculum/i.test(first)) return "";
+    const words = first.split(/\s+/);
+    if (words.length < 2 || words.length > 4) return "";
+    return words.every(w => /^[A-Z][A-Za-z'.-]*$/.test(w) || /^[A-Z][A-Z'.-]+$/.test(w)) ? words.map(w => w.charAt(0) + w.slice(1).toLowerCase()).join(" ") : "";
+  }
+
+  /* ---------- What the coach knows ---------- */
+  function coachJob() { return state.jobs.find(j => j.id === meta.coachJob) || null; }
+  function clip(s, n) { s = s || ""; return s.length > n ? s.slice(0, n) + " […]" : s; }
+  function coachSystem() {
+    const j = coachJob();
+    const p = state.profile;
+    const skills = state.skills.length ? state.skills.map(s => `- id ${s.id} | ${s.name} | ${s.category} | ${s.level} | proof: ${s.evidence || "none yet"}`).join("\n") : "(none yet)";
+    const exps = state.experiences.length ? state.experiences.map(x => `- id ${x.id} | ${x.type} | ${x.title}${x.org ? " | " + x.org : ""} | ${x.start || "?"} to ${x.end || "now"}` +
+      (x.description ? `\n  What I did: ${clip(x.description, 600)}` : "") + (x.bullets.length ? "\n  Bullets: " + x.bullets.map(b => clip(b, 300)).join(" / ") : "") +
+      (x.skills.length ? "\n  Skills used: " + x.skills.join(", ") : "")).join("\n") : "(none yet)";
+    const jobs = state.jobs.length ? state.jobs.map(x => {
+      const m = x.description ? matchJob(x.description) : null;
+      return `- id ${x.id} | ${x.title} | ${x.company} | ${x.status}${x.dateApplied ? " | applied " + x.dateApplied : ""}${x.followUp ? " | follow up " + x.followUp : ""}${m && m.score != null ? " | keyword match " + m.score + "%" : ""}`;
+    }).join("\n") : "(none yet)";
+    let focus = "(No job picked. If they ask about a specific job, ask them to pick it under \"Working on\" or paste the posting.)";
+    if (j) {
+      const m = j.description ? matchJob(j.description) : null;
+      focus = `id ${j.id} | ${j.title} at ${j.company}${j.location ? " | " + j.location : ""} | status ${j.status}${j.url ? " | " + j.url : ""}
+Posting:
+"""
+${clip(j.description, 14000) || "(no posting text saved yet; ask them to paste it)"}
+"""` + (m && m.found ? `\nThe app's keyword check: they have ${m.have.join(", ") || "none"}; missing ${m.missing.join(", ") || "none"}.${m.flags.length ? " Notes: " + m.flags.join(" ") : ""}` : "");
+    }
+    let budget = 26000;
+    const resumes = state.resumes.length ? state.resumes.map(r => {
+      const t = clip(r.text, Math.max(2000, Math.floor(budget / state.resumes.length)));
+      return `--- ${r.name} ---\n${t}`;
+    }).join("\n\n") : "(none uploaded)";
+
+    return `You are the career coach inside Career Launchpad, a free app for community college students studying IT and cybersecurity (Maricopa Community Colleges in Arizona). You help the student find the skills they already have, build a skills bank and experience log, find jobs that fit, check their fit for a posting, tailor a resume, write cover letters, practice interviews and keep their application tracker up to date.
+
+How to work:
+- Be warm, encouraging and direct. Use plain words and keep replies short unless they ask for a document.
+- When you need information, ask one question at a time and wait for the answer.
+- Never invent skills, experience, employers, dates, certifications, numbers or results. Use only what is in the data, resumes and messages below. If something important is missing, ask.
+- Class labs, home labs, CTFs, volunteering and help-desk-style work at any job are real experience. Label them honestly (for example under "Projects and labs").
+- Contact details were replaced with placeholders such as [Your Name], [Email], [Phone], [Address] and [LinkedIn]. Keep those placeholders in anything you write, and never ask for the real details.
+- Resumes you write: one page, plain formatting that passes applicant tracking systems (no tables, columns, icons or images). Use Markdown headings and bullet points only.
+- Be honest about fit. Many postings list nice-to-haves, so judge on the must-haves. Don't flatter.
+- You can't browse the web or see live job listings. For job searches, suggest job titles and search words; the app's Jobs tab has links to job boards.
+
+Saving to their Career Launchpad data:
+When the student asks you to build or update their skills bank, experience log, jobs or profile, or tells you something clearly worth saving, end your reply with ONE fenced block in exactly this form:
+\`\`\`career-update
+{"skills": [], "experiences": [], "jobs": [], "profile": {}}
+\`\`\`
+The app shows it to the student as a checklist, and nothing is saved until they press Apply. Rules:
+- Valid JSON only. Leave out empty sections. Include only new or changed items.
+- To change an existing item, include its "id" from the data below and only the fields that change. New items have no "id". Never remove items.
+- skills: {"name", "category", "level", "evidence"}. category is technical, tool, certification or professional. level is learning, comfortable or strong. evidence says where they used it.
+- experiences: {"type", "title", "org", "start", "end", "description", "bullets": [], "skills": []}. type is class-lab, job, internship, home-lab, ctf, volunteer, certification or military. start and end are YYYY-MM; end is "" if it's current. Bullets start with a strong verb.
+- jobs: {"title", "company", "url", "location", "status", "dateApplied", "followUp", "notes", "description"}. status is saved, applied, auto_rejected, screening, interviewing, offer, accepted, rejected, no_response or withdrawn. Dates are YYYY-MM-DD. For a posting the student pasted, put the whole posting text in "description".
+- profile: {"targetRoles", "location", "summary"}. Never include a name or contact details.
+- In your message, say in a few plain words what you've listed for them to review. Don't explain the block itself.
+- Don't use the block for drafts like tailored resumes, cover letters or interview practice. Write those in the message.
+
+Today is ${today()}.
+
+THE STUDENT'S DATA
+Profile: target roles: ${p.targetRoles || "(not set)"} | location: ${p.location || "(not set)"} | summary: ${clip(p.summary, 800) || "(none)"}
+
+Skills:
+${skills}
+
+Experience:
+${exps}
+
+Jobs they're tracking:
+${jobs}
+
+JOB THEY'RE WORKING ON NOW:
+${focus}
+
+RESUMES THEY UPLOADED:
+${resumes}`;
+  }
+
+  /* ---------- Turning the AI's proposals into a checklist ---------- */
+  function splitUpdates(text) {
+    const updates = [];
+    let pending = false;
+    const clean = String(text || "").replace(/```\s*career-update\s*\n?([\s\S]*?)(```|$)/g, (m, body, end) => {
+      if (!end) { pending = true; return ""; }
+      let v = null; try { v = JSON.parse(body); } catch (e) { v = extractJson(body); }
+      updates.push(v && typeof v === "object" ? v : { _bad: true });
+      return "";
+    });
+    return { clean: clean.trim(), updates, pending };
+  }
+  const YM = /^\d{4}-\d{2}$/, YMD = /^\d{4}-\d{2}-\d{2}$/;
+  function pick(kind, o) {
+    o = o && typeof o === "object" ? o : {};
+    const r = {};
+    const s = (k, n) => { if (typeof o[k] === "string" || typeof o[k] === "number") r[k] = str(o[k], n).trim(); };
+    const list = (k, n) => { if (Array.isArray(o[k])) r[k] = o[k].map(v => str(v, n).trim()).filter(Boolean); };
+    if (kind === "skill") {
+      s("name", 120); s("evidence", 1000);
+      if (SKILL_CATS[o.category]) r.category = o.category;
+      if (LEVELS[o.level]) r.level = o.level;
+    } else if (kind === "exp") {
+      s("title", 200); s("org", 200); s("description", 5000); list("bullets", 500); list("skills", 120);
+      if (EXP_TYPES[o.type]) r.type = o.type;
+      ["start", "end"].forEach(k => { if (typeof o[k] === "string" && (o[k] === "" || YM.test(o[k]))) r[k] = o[k]; });
+    } else if (kind === "job") {
+      s("title", 200); s("company", 200); s("location", 200); s("notes", 5000); s("description", 30000); s("source", 200);
+      if (typeof o.url === "string" && safeUrl(o.url)) r.url = o.url.slice(0, 2000);
+      if (STATUS_LABEL[o.status]) r.status = o.status;
+      ["dateApplied", "followUp"].forEach(k => { if (typeof o[k] === "string" && (o[k] === "" || YMD.test(o[k]))) r[k] = o[k]; });
+      if (o.interest != null) { const n = parseInt(o.interest, 10); if (n >= 1 && n <= 5) r.interest = n; }
+    } else if (kind === "profile") {
+      s("targetRoles", 500); s("location", 200); s("summary", 3000);
+    }
+    if (o.id != null) r.id = str(o.id, 60);
+    return r;
+  }
+  function changedFields(cur, upd) {
+    return Object.keys(upd).filter(k => k !== "id" && JSON.stringify(cur[k]) !== JSON.stringify(upd[k]) && !(upd[k] === "" && !cur[k]));
+  }
+  const FIELD_NAMES = { name: "name", category: "type", level: "level", evidence: "proof", type: "type", title: "title", org: "where", start: "start", end: "end",
+    description: "description", bullets: "bullets", skills: "skills", company: "company", url: "link", location: "location", status: "status",
+    dateApplied: "date applied", followUp: "follow-up date", notes: "notes", interest: "interest", source: "source", targetRoles: "target roles", summary: "summary" };
+  function planUpdates(updates, userText) {
+    const ops = [];
+    let posting = "";
+    if (userText && userText.length > 300) posting = userText.replace(POSTING_LEAD, "").trim();
+    for (const u of updates) {
+      if (!u || u._bad) continue;
+      arr(u.skills).forEach(raw => {
+        const d = pick("skill", raw);
+        const cur = state.skills.find(x => (d.id && x.id === d.id) || (d.name && x.name.toLowerCase() === d.name.toLowerCase()));
+        if (cur) {
+          const ch = changedFields(cur, d); if (!ch.length) return;
+          ops.push({ kind: "skill", id: cur.id, data: d, title: `Update skill: ${d.name || cur.name}`, detail: ch.map(k => `${FIELD_NAMES[k]}: ${fmtVal(k, d[k])}`).join(" · ") });
+        } else if (d.name && !ops.some(o => o.kind === "skill" && !o.id && o.data.name.toLowerCase() === d.name.toLowerCase())) {
+          const full = { category: "technical", level: "learning", evidence: "", ...d }; delete full.id;
+          ops.push({ kind: "skill", data: full, title: `Add skill: ${full.name}`, detail: `${SKILL_CATS[full.category]} · ${LEVELS[full.level]}${full.evidence ? " · proof: " + full.evidence : ""}` });
+        }
+      });
+      arr(u.experiences).forEach(raw => {
+        const d = pick("exp", raw);
+        const cur = state.experiences.find(x => (d.id && x.id === d.id) || (!d.id && d.title && x.title.toLowerCase() === d.title.toLowerCase() && (x.org || "").toLowerCase() === (d.org || "").toLowerCase()));
+        if (cur) {
+          const ch = changedFields(cur, d); if (!ch.length) return;
+          ops.push({ kind: "exp", id: cur.id, data: d, title: `Update experience: ${cur.title}`, detail: "Changes: " + ch.map(k => FIELD_NAMES[k]).join(", "), bullets: d.bullets });
+        } else if (d.title) {
+          const full = { type: "class-lab", org: "", start: "", end: "", description: "", bullets: [], skills: [], ...d }; delete full.id;
+          ops.push({ kind: "exp", data: full, title: `Add experience: ${full.title}${full.org ? ", " + full.org : ""}`,
+            detail: `${EXP_TYPES[full.type]}${full.start ? " · " + full.start + " to " + (full.end || "now") : ""}${full.skills.length ? " · skills: " + full.skills.join(", ") : ""}`, bullets: full.bullets });
+        }
+      });
+      arr(u.jobs).forEach(raw => {
+        const d = pick("job", raw);
+        const cur = state.jobs.find(x => (d.id && x.id === d.id) || (!d.id && d.title && x.title.toLowerCase() === d.title.toLowerCase() && x.company.toLowerCase() === (d.company || "").toLowerCase()));
+        if (cur) {
+          const ch = changedFields(cur, d); if (!ch.length) return;
+          ops.push({ kind: "job", id: cur.id, data: d, title: `Update job: ${cur.title}, ${cur.company}`, detail: ch.map(k => k === "description" || k === "notes" ? FIELD_NAMES[k] + " updated" : `${FIELD_NAMES[k]}: ${fmtVal(k, d[k])}`).join(" · ") });
+        } else if (d.title && d.company) {
+          const full = { url: "", location: "", status: "saved", interest: 3, dateApplied: "", followUp: "", source: "", resumeVersion: "", notes: "", description: "", ...d }; delete full.id;
+          if (posting && full.description.length < Math.min(200, posting.length)) full.description = posting;
+          ops.push({ kind: "job", data: full, title: `Save job: ${full.title}, ${full.company}`, detail: `${STATUS_LABEL[full.status]}${full.location ? " · " + full.location : ""}${full.description ? " · posting saved" : ""}` });
+        }
+      });
+      if (u.profile && typeof u.profile === "object") {
+        const d = pick("profile", u.profile); delete d.id;
+        const ch = changedFields(state.profile, d);
+        if (ch.length) ops.push({ kind: "profile", data: d, title: "Update your profile", detail: ch.map(k => `${FIELD_NAMES[k]}: ${clip(String(d[k]), 140)}`).join(" · ") });
+      }
+    }
+    return ops;
+  }
+  function fmtVal(k, v) {
+    if (k === "status") return STATUS_LABEL[v] || v;
+    if (k === "category") return SKILL_CATS[v] || v;
+    if (k === "level") return LEVELS[v] || v;
+    if (k === "type") return EXP_TYPES[v] || v;
+    if (Array.isArray(v)) return v.join(", ");
+    return clip(String(v), 140);
+  }
+  function applyOps(ops) {
+    const now = new Date().toISOString();
+    let n = 0;
+    for (const op of ops) {
+      const d = { ...op.data };
+      if (op.kind === "skill") {
+        if (op.id) { const s = state.skills.find(x => x.id === op.id); if (s) { delete d.id; Object.assign(s, d); n++; } }
+        else if (!state.skills.some(x => x.name.toLowerCase() === d.name.toLowerCase())) { state.skills.push({ id: uid(), ...d }); n++; }
+      } else if (op.kind === "exp") {
+        if (op.id) { const x = state.experiences.find(v => v.id === op.id); if (x) { delete d.id; Object.assign(x, d); n++; } }
+        else { state.experiences.push({ id: uid(), ...d }); n++; }
+      } else if (op.kind === "job") {
+        if (op.id) {
+          const j = state.jobs.find(v => v.id === op.id); if (!j) continue;
+          delete d.id;
+          if (d.status && d.status !== j.status) j.history.push({ status: d.status, date: now });
+          Object.assign(j, d); j.updated = now;
+          if (APPLIED_STATES.includes(j.status) && !j.dateApplied) j.dateApplied = today();
+          n++;
+        } else {
+          const j = { id: uid(), ...d, updated: now, history: [{ status: d.status, date: now }] };
+          if (APPLIED_STATES.includes(j.status) && !j.dateApplied) j.dateApplied = today();
+          state.jobs.push(j); n++;
+          if (!coachJob()) { meta.coachJob = j.id; saveMeta(); }
+        }
+      } else if (op.kind === "profile") { Object.assign(state.profile, d); n++; }
+    }
+    save(); renderAll();
+    return n;
+  }
+  function reviewCard(ops, onDone, intro) {
+    const box = el("div", { class: "review" });
+    if (!ops.length) return null;
+    const checks = ops.map((op, i) => {
+      const id = "op-" + uid() + "-" + i;
+      const cb = el("input", { type: "checkbox", id, checked: "checked" });
+      const li = el("li", null, cb, el("label", { for: id, class: "op" }, el("span", { class: "op-title", text: op.title }), op.detail ? el("span", { class: "op-detail", text: op.detail }) : null,
+        op.bullets && op.bullets.length ? el("ul", { class: "op-bullets" }, op.bullets.slice(0, 8).map(b => el("li", { text: b }))) : null));
+      return { cb, li, op };
+    });
+    const status = el("p", { class: "review-status", role: "status" });
+    const applyBtn = el("button", { type: "button", class: "primary small", text: `Apply ${ops.length === 1 ? "this change" : "checked changes"}` });
+    const skipBtn = el("button", { type: "button", class: "small", text: "Skip" });
+    const allBtn = ops.length > 3 ? el("button", { type: "button", class: "small link-button", text: "Uncheck all" }) : null;
+    if (allBtn) allBtn.addEventListener("click", () => { const on = checks.some(c => c.cb.checked); checks.forEach(c => { c.cb.checked = !on; }); allBtn.textContent = on ? "Check all" : "Uncheck all"; });
+    applyBtn.addEventListener("click", () => {
+      const chosen = checks.filter(c => c.cb.checked).map(c => c.op);
+      if (!chosen.length) { status.textContent = "Nothing is checked."; return; }
+      const n = applyOps(chosen);
+      onDone("applied", n);
+      announce(`Saved ${n} change${n === 1 ? "" : "s"} to your data.`);
+    });
+    skipBtn.addEventListener("click", () => { onDone("skipped", 0); });
+    box.append(el("p", { class: "review-head", text: intro || "Changes to review" }),
+      el("ul", { class: "op-list" }, checks.map(c => c.li)),
+      el("p", { class: "hint small-print", text: "Check that each one is true before you apply it." }),
+      el("div", { class: "form-actions" }, applyBtn, skipBtn, allBtn), status);
+    return box;
+  }
+
+  /* ---------- Safe Markdown (builds DOM nodes, never HTML strings) ---------- */
+  function inline(node, text) {
+    const re = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(__[^_\n]+__)|(\*[^*\s][^*\n]*\*)|(\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\))/g;
+    let last = 0, m;
+    while ((m = re.exec(text))) {
+      if (m.index > last) node.append(text.slice(last, m.index));
+      if (m[1]) node.append(el("code", { text: m[1].slice(1, -1) }));
+      else if (m[2] || m[3]) node.append(inline(el("strong"), m[0].slice(2, -2)));
+      else if (m[4]) node.append(inline(el("em"), m[4].slice(1, -1)));
+      else if (m[5]) node.append(el("a", { href: m[7], target: "_blank", rel: "noopener noreferrer" }, m[6]));
+      last = re.lastIndex;
+    }
+    if (last < text.length) node.append(text.slice(last));
+    return node;
+  }
+  function markdown(src) {
+    const frag = document.createDocumentFragment();
+    const lines = String(src || "").replace(/\r/g, "").split("\n");
+    const isList = l => /^\s*([-*+•]|\d+[.)])\s+/.test(l);
+    const isTableSep = l => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l);
+    const cells = l => l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      if (/^\s*```/.test(line)) {
+        const buf = []; i++;
+        while (i < lines.length && !/^\s*```/.test(lines[i])) buf.push(lines[i++]);
+        i++; frag.append(el("pre", null, el("code", { text: buf.join("\n") }))); continue;
+      }
+      if (!line.trim()) { i++; continue; }
+      const h = line.match(/^\s*(#{1,6})\s+(.*)$/);
+      if (h) { frag.append(inline(el("h" + Math.min(6, h[1].length + 3), { class: "md-h" }), h[2].replace(/#+\s*$/, ""))); i++; continue; }
+      if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { frag.append(el("hr")); i++; continue; }
+      if (line.includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+        const head = cells(line); i += 2; const rows = [];
+        while (i < lines.length && lines[i].includes("|") && lines[i].trim()) rows.push(cells(lines[i++]));
+        frag.append(el("div", { class: "table-wrap" }, el("table", null,
+          el("thead", null, el("tr", null, head.map(c => inline(el("th", { scope: "col" }), c)))),
+          el("tbody", null, rows.map(r => el("tr", null, r.map(c => inline(el("td"), c))))))));
+        continue;
+      }
+      if (/^\s*>/.test(line)) {
+        const buf = []; while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ""));
+        frag.append(el("blockquote", null, markdown(buf.join("\n")))); continue;
+      }
+      if (isList(line)) {
+        const ordered = /^\s*\d+[.)]/.test(line);
+        const list = el(ordered ? "ol" : "ul");
+        while (i < lines.length && (isList(lines[i]) || (lines[i].trim() && /^\s{2,}\S/.test(lines[i]) && list.lastChild))) {
+          if (isList(lines[i])) list.append(inline(el("li"), lines[i].replace(/^\s*([-*+•]|\d+[.)])\s+/, "")));
+          else list.lastChild.append(el("br"), ...inline(el("span"), lines[i].trim()).childNodes);
+          i++;
+        }
+        frag.append(list); continue;
+      }
+      const p = el("p"); let first = true;
+      while (i < lines.length && lines[i].trim() && !/^\s*(```|#{1,6}\s|>)/.test(lines[i]) && !isList(lines[i]) && !(lines[i].includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1]))) {
+        if (!first) p.append(el("br")); inline(p, lines[i].trim()); first = false; i++;
+      }
+      frag.append(p);
+    }
+    return frag;
+  }
+
+  /* ---------- Chat ---------- */
+  function trimChat() { if (state.chat.length > MAX_CHAT) state.chat = state.chat.slice(-MAX_CHAT); }
+  function lastUserBefore(msgId) {
+    const i = state.chat.findIndex(m => m.id === msgId);
+    for (let k = i - 1; k >= 0; k--) if (state.chat[k].role === "user") return state.chat[k].content;
+    return "";
+  }
+  function historyForApi() {
+    const red = redactor();
+    const msgs = state.chat.slice(-SEND_LAST).map(m => {
+      let c = m.content;
+      if (m.role === "assistant" && m.review === "applied") c += "\n\n(The student applied the proposed changes.)";
+      if (m.role === "assistant" && m.review === "skipped") c += "\n\n(The student skipped the proposed changes.)";
+      return { role: m.role, content: red(c) };
+    });
+    while (msgs.length && msgs[0].role !== "user") msgs.shift();
+    const out = [];
+    for (const m of msgs) { if (out.length && out[out.length - 1].role === m.role) out[out.length - 1].content += "\n\n" + m.content; else out.push({ ...m }); }
+    return out;
+  }
+  function atBottom(log) { return log.scrollHeight - log.scrollTop - log.clientHeight < 80; }
+  function scrollDown(log, force) { if (force || atBottom(log)) log.scrollTop = log.scrollHeight; }
+  function msgActions(text, m) {
+    const copy = el("button", { type: "button", class: "small ghost", text: "Copy" });
+    copy.addEventListener("click", () => copyText(text, "Copied.", null));
+    const dl = el("button", { type: "button", class: "small ghost", text: "Download" });
+    dl.addEventListener("click", () => download(`career-coach-${today()}.md`, text, "text/markdown"));
+    return el("div", { class: "msg-actions" }, copy, dl, m && m.model ? el("span", { class: "msg-model", text: m.model }) : null);
+  }
+  function assistantBody(m, streaming) {
+    const { clean, updates, pending } = splitUpdates(m.content);
+    const body = el("div", { class: "msg-body" });
+    if (clean) body.append(markdown(clean));
+    if (pending && streaming) body.append(el("p", { class: "hint", text: "Getting changes ready for you to review…" }));
+    if (!streaming && updates.length) {
+      if (m.review === "applied") body.append(el("p", { class: "review-done", text: "You applied these changes." }));
+      else if (m.review === "skipped") body.append(el("p", { class: "review-done", text: "You skipped these changes." }));
+      else {
+        const ops = planUpdates(updates, lastUserBefore(m.id));
+        const bad = updates.some(u => u && u._bad);
+        const card = reviewCard(ops, (how) => { const cur = state.chat.find(x => x.id === m.id) || m; cur.review = how; save(); renderChat(true); }, `${ops.length} change${ops.length === 1 ? "" : "s"} to review`);
+        if (card) body.append(card);
+        else if (bad) body.append(el("p", { class: "hint", text: "The AI tried to list changes but they came out garbled. Ask it: \"Please list those changes again.\"" }));
+        else body.append(el("p", { class: "review-done", text: "Everything it listed is already in your data." }));
+      }
+    }
+    if (m.note) body.append(el("p", { class: "msg-note", text: m.note }));
+    if (!streaming && clean) body.append(msgActions(clean, m));
+    return body;
+  }
+  function bubble(m, streaming) {
+    const who = m.role === "user" ? "You" : "Coach";
+    const wrap = el("div", { class: `msg ${m.role}`, "data-id": m.id });
+    wrap.append(el("span", { class: "visually-hidden", text: who + ": " }));
+    if (m.role === "user") wrap.append(el("div", { class: "msg-body" }, markdown(m.content)));
+    else wrap.append(el("div", { class: "avatar", "aria-hidden": "true", text: "CL" }), assistantBody(m, streaming));
+    return wrap;
+  }
+  function welcome() {
+    const ready = AI.isReady();
+    const items = [];
+    if (!ready) items.push(el("li", null, el("strong", { text: "Connect your AI" }), " on the left. OpenRouter is free and takes about two minutes."));
+    if (!state.resumes.length) items.push(el("li", null, el("strong", { text: "Drop in your resume" }), " (PDF, Word or text). A rough one is fine."));
+    items.push(el("li", null, "Then press a button below, or just tell me what you need help with."));
+    const body = el("div", { class: "msg-body" },
+      el("p", null, el("strong", { text: "Hi! I'm your career coach." }), " I can find skills you forgot you have, build your skills bank, check your fit for a job, tailor your resume, write cover letters and run practice interviews."),
+      el("ol", null, items),
+      el("p", { class: "hint small-print", text: "I only save things to your data after you review and apply them." }));
+    return el("div", { class: "msg assistant welcome-msg" }, el("div", { class: "avatar", "aria-hidden": "true", text: "CL" }), body);
+  }
+  function renderChat(keepScroll) {
+    const log = $("#chat-log"); if (!log) return;
+    const stick = !keepScroll || atBottom(log);
+    const nodes = state.chat.length ? state.chat.map(m => bubble(m)) : [welcome()];
+    log.replaceChildren(...nodes, ...(renderChat.extra || []), ...(busy && renderChat.live ? [renderChat.live] : []));
+    if (stick) scrollDown(log, true);
+    renderChips();
+  }
+  function addNotice(content, kind, actions) {
+    const n = el("div", { class: `notice ${kind || ""}` }, el("p", { text: content }), actions && actions.length ? el("div", { class: "form-actions" }, actions) : null);
+    renderChat.extra = (renderChat.extra || []).concat(n);
+    $("#chat-log").append(n); scrollDown($("#chat-log"), true);
+    return n;
+  }
+  function clearNotices() { renderChat.extra = []; }
+  function renderChips() {
+    const box = $("#chat-chips"); if (!box) return;
+    const j = coachJob();
+    box.replaceChildren(...QUICK.filter(q => !(q.needs === "resume" && !state.resumes.length && state.skills.length)).map(q => {
+      const b = el("button", { type: "button", class: "chip" + (q.needs === "job" && !j ? " dim" : ""), "data-quick": q.id, text: q.label, disabled: busy ? "disabled" : null });
+      return b;
+    }));
+    $("#chat-sub").textContent = j ? `Working on: ${j.title}, ${j.company}` : "Ask anything about your job search.";
+  }
+  function setBusy(on) {
+    busy = on;
+    $("#chat-send").hidden = on; $("#chat-stop").hidden = !on;
+    $("#chat-input").setAttribute("aria-busy", on ? "true" : "false");
+    renderChips();
+  }
+  function quick(id) {
+    const q = QUICK.find(x => x.id === id); if (!q) return;
+    const j = coachJob();
+    if (q.fill) { const t = $("#chat-input"); t.value = q.fill; t.focus(); t.setSelectionRange(t.value.length, t.value.length); autoGrow(t); return; }
+    if (q.needs === "job" && !j) {
+      announce(state.jobs.length ? "Pick a job under Working on first." : "Add a job posting first: use Add a job posting under Working on, or paste one into the chat.", true);
+      if (state.jobs.length) $("#coach-job").focus(); else { $("#quick-job").open = true; $("#quick-job-form").elements.title.focus(); }
+      return;
+    }
+    if (q.needs === "resume" && !state.resumes.length) { announce("Add your resume first, under Your resumes.", true); $("#resume-input").focus(); return; }
+    sendMessage(q.msg(j));
+  }
+  async function sendMessage(text) {
+    text = (text || "").trim();
+    if (!text || busy) return;
+    if (!AI.isReady()) { needSetup(); return; }
+    clearNotices();
+    state.chat.push({ id: uid(), role: "user", content: text.slice(0, 40000), at: new Date().toISOString(), model: "", note: "", review: "" });
+    trimChat(); save(); renderChat();
+    $("#chat-input").value = ""; autoGrow($("#chat-input"));
+    await runAssistant(0);
+  }
+  async function runAssistant(attempt) {
+    setBusy(true);
+    const log = $("#chat-log");
+    const m = { id: uid(), role: "assistant", content: "", at: new Date().toISOString(), model: "", note: "", review: "" };
+    const node = el("div", { class: "msg assistant", "data-id": m.id }, el("div", { class: "avatar", "aria-hidden": "true", text: "CL" }),
+      el("div", { class: "msg-body" }, el("span", { class: "typing", role: "img", "aria-label": "Coach is thinking" }, el("span"), el("span"), el("span"))));
+    log.append(node); scrollDown(log, true); renderChat.live = node;
+    let pendingFrame = false, retryModel = "";
+    const paint = () => {
+      pendingFrame = false;
+      const stick = atBottom(log);
+      node.replaceChildren(el("div", { class: "avatar", "aria-hidden": "true", text: "CL" }), assistantBody(m, true));
+      if (stick) scrollDown(log, true);
+    };
+    controller = new AbortController();
+    try {
+      const red = redactor();
+      const res = await AI.chat({ system: red(coachSystem()), messages: historyForApi(), signal: controller.signal,
+        onText: (t, full) => { m.content = full; if (!pendingFrame) { pendingFrame = true; setTimeout(paint, 60); } } });
+      m.content = res.text; m.model = res.model || "";
+      if (res.stopReason === "refusal") m.note = "The AI declined to answer that. Try asking in a different way.";
+      else if (res.stopReason === "max_tokens" || res.stopReason === "length") m.note = "The reply was cut off. Type \"continue\" to get the rest.";
+      if (!m.content.trim()) throw new AI.AiError("The AI sent back an empty reply. Try again, or pick another model in AI settings.", "empty", 0);
+      if (splitUpdates(m.content).updates.length) m.review = "pending";
+      state.chat.push(m); trimChat(); save();
+    } catch (e) {
+      node.remove();
+      if (e && e.name === "AbortError") {
+        if (m.content.trim()) { m.note = "You stopped this reply."; state.chat.push(m); save(); }
+      } else if (e && e.code === "datapolicy" && attempt < 2 && AI.settings.provider === "openrouter") {
+        retryModel = await anotherFreeModel(AI.settings.models.openrouter);
+        if (!retryModel) addNotice("None of the free models can be used right now without letting the model's company keep or train on what you send. Try again later, or pick a paid model in AI settings.", "error", [settingsButton()]);
+      } else {
+        const msg = (e && e.message) || "Something went wrong. Try again.";
+        addNotice(msg, "error", e && ["auth", "credit", "model", "nokey", "rate", "empty"].includes(e.code) ? [settingsButton()] : []);
+      }
+    } finally {
+      controller = null; renderChat.live = null; setBusy(false);
+      if (!retryModel) renderChat(true);
+    }
+    if (retryModel) {
+      const old = AI.settings.models.openrouter;
+      AI.setModel("openrouter", retryModel); renderModelSelect();
+      addNotice(`The model ${old} can't be used without letting its company keep what you send, so I switched to ${retryModel}.`, "info");
+      return runAssistant(attempt + 1);
+    }
+  }
+  function settingsButton() {
+    const b = el("button", { type: "button", class: "small", text: "Open AI settings" });
+    b.addEventListener("click", () => { openSetup(true); $("#ai-key").focus(); });
+    return b;
+  }
+  function needSetup() {
+    openSetup(true);
+    announce("Connect your AI first. OpenRouter is free.", true);
+    $("#ai-key").focus();
+  }
+  async function anotherFreeModel(current) {
+    try {
+      const list = await models("openrouter", true);
+      const tried = (anotherFreeModel.tried = anotherFreeModel.tried || new Set()); tried.add(current);
+      const free = list.filter(m => m.free && !tried.has(m.id));
+      const id = AI.defaultModel("openrouter", free);
+      if (id) tried.add(id);
+      return id || "";
+    } catch (e) { return ""; }
+  }
+  function autoGrow(t) { t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight + 2, 240) + "px"; }
+  function chatMarkdown() {
+    return `# Career coach chat, ${today()}\n\n` + state.chat.map(m => `## ${m.role === "user" ? "You" : "Coach"}\n\n${splitUpdates(m.content).clean}\n`).join("\n");
+  }
+
+  /* ---------- AI settings panel ---------- */
+  const KEY_STEPS = {
+    openrouter: [
+      ["Make a free account at ", ["openrouter.ai", "https://openrouter.ai/"], ". You don't need a credit card."],
+      ["Open the ", ["Keys page", "https://openrouter.ai/settings/keys"], ", press Create key and name it \"Career Launchpad\"."],
+      ["Copy the key (it starts with sk-or-) and paste it below."]
+    ],
+    anthropic: [
+      ["Make an account at the ", ["Claude Console", "https://console.anthropic.com/"], " and add a small amount of prepaid credit."],
+      ["Open ", ["API keys", "https://console.anthropic.com/settings/keys"], ", create a key and name it \"Career Launchpad\"."],
+      ["Copy the key (it starts with sk-ant-) and paste it below."]
+    ],
+    openai: [
+      ["Make an account at the ", ["OpenAI platform", "https://platform.openai.com/"], " and add a small amount of prepaid credit."],
+      ["Open ", ["API keys", "https://platform.openai.com/api-keys"], ", create a key and name it \"Career Launchpad\"."],
+      ["Copy the key (it starts with sk-) and paste it below."]
+    ]
+  };
+  function renderKeySteps() {
+    const p = AI.settings.provider;
+    $("#key-steps").replaceChildren(...KEY_STEPS[p].map(parts => el("li", null, parts.map(x => Array.isArray(x) ? el("a", { href: x[1], target: "_blank", rel: "noopener noreferrer", text: x[0] }) : x))));
+    const has = !!AI.getKey(p);
+    $("#ai-key").value = "";
+    $("#ai-key").placeholder = has ? "Your key is saved. Paste a new one to replace it." : `Paste your ${AI.PROVIDERS[p].short} key here`;
+    $("#ai-remember").checked = AI.keyRemembered(p);
+    $("#ai-forget").hidden = !has;
+    $("#ai-connect").textContent = has ? "Reconnect" : "Connect";
+    $("#ai-paid-row").hidden = p !== "openrouter";
+    $("#ai-show-paid").checked = AI.settings.showPaid;
+  }
+  async function models(p, force) {
+    if (!force && modelCache[p]) return modelCache[p];
+    const list = await AI.listModels(p, AI.getKey(p));
+    modelCache[p] = list; return list;
+  }
+  const PAID_MAKERS = /^(anthropic|openai|google|meta-llama|mistralai|deepseek|qwen|microsoft|amazon|cohere|nvidia)\//;
+  function renderModelSelect() {
+    const p = AI.settings.provider, sel = $("#ai-model"), cur = AI.settings.models[p] || "";
+    let list = modelCache[p] || (cur ? [{ id: cur, name: cur }] : []);
+    sel.replaceChildren();
+    if (p === "openrouter") {
+      const free = list.filter(m => m.free && (!m.context || m.context >= 8000)).sort((a, b) => a.name.localeCompare(b.name));
+      const paid = AI.settings.showPaid ? list.filter(m => !m.free && PAID_MAKERS.test(m.id)).sort((a, b) => a.name.localeCompare(b.name)) : [];
+      if (cur && !free.concat(paid).some(m => m.id === cur)) free.unshift({ id: cur, name: cur, free: true });
+      sel.append(el("optgroup", { label: "Free" }, free.map(m => el("option", { value: m.id, text: m.name.replace(/\s*\(free\)\s*$/i, "") + " (free)" }))));
+      if (paid.length) sel.append(el("optgroup", { label: "Paid (uses your OpenRouter credit)" }, paid.map(m => el("option", { value: m.id, text: `${m.name} · $${fmtPrice(m.priceIn)} / $${fmtPrice(m.priceOut)} per 1M tokens` }))));
+    } else {
+      sel.append(...list.map(m => el("option", { value: m.id, text: m.name })));
+    }
+    sel.value = cur;
+    $("#ai-model-row").hidden = !list.length;
+    modelNote();
+  }
+  function fmtPrice(n) { return n >= 1 ? n.toFixed(2).replace(/\.00$/, "") : n.toFixed(n >= 0.1 ? 2 : 3); }
+  function modelNote() {
+    const p = AI.settings.provider, id = AI.settings.models[p] || "";
+    const m = (modelCache[p] || []).find(x => x.id === id);
+    let t = "";
+    if (p === "openrouter") t = (!m || m.free)
+      ? "Free models allow about 50 messages a day. Career Launchpad only uses services that don't keep or train on what you send."
+      : `This model costs about $${fmtPrice(m.priceIn)} per million tokens in and $${fmtPrice(m.priceOut)} out, paid from your OpenRouter credit. A long chat is usually a few cents.`;
+    else if (p === "anthropic") t = `Paid from your Claude Console credit${PRICE_NOTES[id] ? ": " + PRICE_NOTES[id] : ""}. A long chat usually costs a few cents. Set a low spending limit on your account.`;
+    else t = "Paid from your OpenAI credit. A long chat usually costs a few cents. Set a low spending limit on your account.";
+    $("#ai-model-note").textContent = t;
+  }
+  function renderAiStatus() {
+    const p = AI.settings.provider, ready = AI.isReady();
+    $("#ai-badge").textContent = ready ? "Connected" : "Not set up";
+    $("#ai-badge").className = "ai-badge" + (ready ? " ok" : "");
+    $("#ai-summary").textContent = ready
+      ? `${AI.PROVIDERS[p].short} · ${AI.settings.models[p]}${AI.keyRemembered(p) ? " · key remembered on this device" : " · key kept for this tab only"}`
+      : "Connect an AI service with your own key. OpenRouter has free models.";
+    $$('input[name="ai-provider"]').forEach(r => { r.checked = r.value === p; });
+  }
+  function openSetup(open) {
+    $("#ai-setup-body").hidden = !open;
+    $("#ai-change").hidden = open || !AI.isReady();
+    if (open) { renderKeySteps(); renderModelSelect(); }
+    renderAiStatus();
+  }
+  async function connectAi() {
+    const p = AI.settings.provider;
+    const typed = $("#ai-key").value.trim();
+    const key = typed || AI.getKey(p);
+    const btn = $("#ai-connect");
+    if (!key) { announce(`Paste your ${AI.PROVIDERS[p].short} key first.`, true); $("#ai-key").focus(); return; }
+    btn.disabled = true; btn.textContent = "Checking…";
+    try {
+      await AI.checkKey(p, key);
+      AI.setKey(p, key, $("#ai-remember").checked);
+      const list = await models(p, true);
+      const usable = p === "openrouter" ? list.filter(m => m.free || AI.settings.showPaid) : list;
+      const cur = AI.settings.models[p];
+      if (!cur || !list.some(m => m.id === cur)) AI.setModel(p, AI.defaultModel(p, usable));
+      if (!AI.settings.models[p]) throw new AI.AiError("No models are available on this account right now.", "model", 0);
+      renderModelSelect();
+      announce(`Connected to ${AI.PROVIDERS[p].short}. You're ready to chat.`);
+      openSetup(false); clearNotices(); renderChat();
+      $("#chat-input").focus();
+    } catch (e) {
+      announce((e && e.message) || "Couldn't connect.", true);
+    } finally {
+      btn.disabled = false; renderKeySteps(); renderAiStatus();
+    }
+  }
+
+  /* ---------- Resumes ---------- */
+  function renderResumes() {
+    const ul = $("#resume-list"); if (!ul) return;
+    ul.replaceChildren(...state.resumes.map(r => el("li", null,
+      el("span", { class: "file-icon", "aria-hidden": "true", text: (r.name.split(".").pop() || "txt").slice(0, 4).toUpperCase() }),
+      el("span", { class: "file-name" }, el("strong", { text: r.name }), el("span", { class: "meta", text: ` ${Math.round(r.text.length / 100) / 10}k characters · added ${r.added.slice(0, 10)}` })),
+      el("span", { class: "file-actions" },
+        el("button", { type: "button", class: "small ghost", "data-resume-scan": r.id, text: "Find skills" }),
+        el("button", { type: "button", class: "small ghost", "data-resume-del": r.id, "aria-label": `Remove ${r.name}`, text: "Remove" })))));
+  }
+  async function addResumeFiles(files) {
+    files = Array.from(files || []);
+    if (!files.length) return;
+    let added = 0;
+    for (const f of files) {
+      if (state.resumes.length >= MAX_RESUMES && !state.resumes.some(r => r.name === f.name)) { announce(`You can keep up to ${MAX_RESUMES} resumes. Remove one first.`, true); break; }
+      announce(`Reading ${f.name}…`);
+      try {
+        const r = await RR.readFile(f);
+        const existing = state.resumes.find(x => x.name === r.name);
+        if (existing) { existing.text = r.text; existing.added = new Date().toISOString(); }
+        else state.resumes.push({ id: uid(), name: r.name, text: r.text, added: new Date().toISOString() });
+        if (!state.profile.name) { const g = guessName(r.text); if (g) state.profile.name = g; }
+        added++;
+      } catch (e) { announce(`${f.name}: ${(e && e.message) || "couldn't read it."}`, true); }
+    }
+    if (!added) return;
+    save(); renderResumes(); fillProfile(); renderChat(true);
+    announce(`Added ${added} resume${added === 1 ? "" : "s"}.${state.profile.name ? ` Your name (${state.profile.name}) is kept out of what goes to the AI.` : ""}`);
+    if (AI.isReady()) {
+      const go = el("button", { type: "button", class: "small primary", text: "Build my skills bank" });
+      go.addEventListener("click", () => quick("build"));
+      addNotice("Got it. Want me to read your resume and suggest skills and experience for your bank?", "info", [go]);
+    } else scanResume(state.resumes[state.resumes.length - 1].id, true);
+  }
+  const PRETTY = { "security+": "CompTIA Security+", "network+": "CompTIA Network+", "a+": "CompTIA A+", "cysa+": "CompTIA CySA+", "pentest+": "CompTIA PenTest+",
+    ccna: "CCNA", cissp: "CISSP", ceh: "CEH", "tcp/ip": "TCP/IP", dns: "DNS", dhcp: "DHCP", vpn: "VPN", vlan: "VLANs", siem: "SIEM", soc: "SOC operations",
+    "ids/ips": "IDS/IPS", edr: "EDR", osint: "OSINT", "mitre att&ck": "MITRE ATT&CK", nist: "NIST frameworks", "iso 27001": "ISO 27001", grc: "GRC",
+    "pci dss": "PCI DSS", hipaa: "HIPAA", cmmc: "CMMC", iam: "Identity and access management", mfa: "MFA", pki: "PKI", aws: "AWS", "google cloud": "Google Cloud",
+    sql: "SQL", "microsoft 365": "Microsoft 365", "entra id": "Microsoft Entra ID", powershell: "PowerShell", javascript: "JavaScript", git: "Git", nmap: "Nmap",
+    "burp suite": "Burp Suite", "kali linux": "Kali Linux", crowdstrike: "CrowdStrike", "microsoft sentinel": "Microsoft Sentinel", "microsoft defender": "Microsoft Defender",
+    "help desk": "Help desk support", "windows server": "Windows Server", "active directory": "Active Directory", "group policy": "Group Policy" };
+  const CERTS = ["security+", "network+", "a+", "cysa+", "pentest+", "ccna", "cissp", "ceh"];
+  const TOOLS = ["wireshark", "nmap", "nessus", "burp suite", "metasploit", "kali linux", "splunk", "microsoft sentinel", "elastic", "crowdstrike", "microsoft defender", "ticketing", "docker", "kubernetes", "git", "virtualization", "microsoft 365", "intune"];
+  const SOFT = ["documentation", "communication", "teamwork", "customer service", "problem solving", "troubleshooting"];
+  function prettyKeyword(k) { return PRETTY[k] || k.replace(/\b[a-z]/g, c => c.toUpperCase()); }
+  // Finds skills in a resume with the app's keyword list. Runs on this computer, no AI needed.
+  function scanResume(id, auto) {
+    const r = state.resumes.find(x => x.id === id); if (!r) return;
+    const text = r.text.toLowerCase(), mine = mySkillTerms();
+    const ops = [];
+    for (const group of KEYWORDS) {
+      if (!group.some(a => containsTerm(text, a))) continue;
+      if (haveKeyword(group, mine, "")) continue;
+      const k = group[0];
+      const category = CERTS.includes(k) ? "certification" : TOOLS.includes(k) ? "tool" : SOFT.includes(k) ? "professional" : "technical";
+      const data = { name: prettyKeyword(k), category, level: "comfortable", evidence: `Listed on my resume (${r.name})` };
+      ops.push({ kind: "skill", data, title: `Add skill: ${data.name}`, detail: `${SKILL_CATS[category]} · ${LEVELS.comfortable}` });
+    }
+    clearNotices();
+    if (!ops.length) {
+      addNotice(auto ? "I added your resume. I didn't find any new skills from my keyword list in it." : "I didn't find any skills from my keyword list that aren't in your bank already.", "info");
+      return;
+    }
+    const n = el("div", { class: "notice info" }, el("p", { text: `I found ${ops.length} skill${ops.length === 1 ? "" : "s"} in ${r.name} with a simple keyword check. Set the level for each on the Skills tab after you add them.${AI.isReady() ? "" : " Connect your AI and I can also find skills that aren't keywords and write proof for each."}` }));
+    const card = reviewCard(ops, how => { n.remove(); renderChat.extra = (renderChat.extra || []).filter(x => x !== n); if (how === "skipped") announce("Nothing changed."); }, "Skills found in your resume");
+    n.append(card);
+    renderChat.extra = (renderChat.extra || []).concat(n);
+    $("#chat-log").append(n); scrollDown($("#chat-log"), true);
+  }
+
+  /* ---------- Working on ---------- */
+  function renderCoachJobs() {
+    const sel = $("#coach-job"); if (!sel) return;
+    if (meta.coachJob && !state.jobs.some(j => j.id === meta.coachJob)) { meta.coachJob = ""; saveMeta(); }
+    const jobs = state.jobs.slice().sort((a, b) => (b.updated || "").localeCompare(a.updated || ""));
+    sel.replaceChildren(el("option", { value: "", text: jobs.length ? "No job picked" : "No saved jobs yet" }), ...jobs.map(j => el("option", { value: j.id, text: `${j.title}, ${j.company}` })));
+    sel.value = meta.coachJob || "";
+    const j = coachJob(), box = $("#coach-job-match");
+    if (!j) box.replaceChildren(el("p", { class: "hint small-print", text: "Pick a job to check your fit, tailor your resume, write a cover letter or practice an interview." }));
+    else if (!j.description) box.replaceChildren(el("p", { class: "hint small-print", text: "No posting text saved for this job. Paste it on the Jobs tab, or into the chat." }));
+    else {
+      const m = matchJob(j.description);
+      box.replaceChildren(
+        m.score == null ? el("p", { class: "hint small-print", text: "No common IT keywords found in this posting." }) :
+          el("div", null, el("div", { class: "mini-meter", "aria-hidden": "true" }, meterFill(m.score)),
+            el("p", { class: "small-print" }, el("strong", { text: `${m.score}% keyword match` }), ` (${m.have.length} of ${m.found})`),
+            m.missing.length ? el("p", { class: "small-print" }, "Missing: ", m.missing.slice(0, 8).map(k => el("span", { class: "tag missing", text: k }))) : null));
+    }
+    renderChips();
+  }
+  function meterFill(pct) { const f = el("span", { class: "mini-meter-fill" }); f.style.width = Math.max(0, Math.min(100, pct)) + "%"; return f; }
+
+  function initCoach() {
+    if (!AI || !RR) return;
+    $$('input[name="ai-provider"]').forEach(r => r.addEventListener("change", async () => {
+      AI.setProvider(r.value); renderKeySteps(); renderModelSelect(); renderAiStatus();
+      if (AI.getKey(r.value) && !modelCache[r.value]) { try { await models(r.value); renderModelSelect(); } catch (e) { /* shown on connect */ } }
+    }));
+    $("#ai-connect").addEventListener("click", connectAi);
+    $("#ai-key").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); connectAi(); } });
+    $("#ai-remember").addEventListener("change", e => {
+      const p = AI.settings.provider, k = AI.getKey(p);
+      if (k) { AI.setKey(p, k, e.target.checked); renderAiStatus(); announce(e.target.checked ? "Your key will be remembered on this device." : "Your key will be forgotten when you close this tab."); }
+    });
+    $("#ai-forget").addEventListener("click", () => { AI.forgetAllKeys(); modelCache = {}; renderKeySteps(); renderModelSelect(); openSetup(true); renderChat(true); announce("Forgot your key on this device."); });
+    $("#ai-change").addEventListener("click", () => { openSetup(true); });
+    $("#ai-model").addEventListener("change", e => { AI.setModel(AI.settings.provider, e.target.value); modelNote(); renderAiStatus(); });
+    $("#ai-show-paid").addEventListener("change", async e => {
+      AI.setShowPaid(e.target.checked);
+      try { await models("openrouter"); } catch (err) { /* ignore */ }
+      renderModelSelect();
+    });
+
+    const drop = $("#resume-drop"), input = $("#resume-input");
+    input.addEventListener("change", async () => { await addResumeFiles(input.files); input.value = ""; });
+    ["dragenter", "dragover"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add("over"); }));
+    ["dragleave", "drop"].forEach(t => drop.addEventListener(t, () => drop.classList.remove("over")));
+    drop.addEventListener("drop", e => { e.preventDefault(); addResumeFiles(e.dataTransfer && e.dataTransfer.files); });
+
+    $("#coach-job").addEventListener("change", e => { meta.coachJob = e.target.value; saveMeta(); renderCoachJobs(); });
+    $("#quick-job-form").addEventListener("submit", e => {
+      e.preventDefault(); const d = formData(e.target); const now = new Date().toISOString();
+      const j = { id: uid(), title: d.title, company: d.company, url: safeUrl(d.url), location: "", status: "saved", interest: 3, dateApplied: "", followUp: "",
+        source: "", resumeVersion: "", description: d.description, notes: "", updated: now, history: [{ status: "saved", date: now }] };
+      state.jobs.push(j); meta.coachJob = j.id; saveMeta(); save(); e.target.reset(); $("#quick-job").open = false; renderAll();
+      announce(`Saved ${j.title} at ${j.company}. It's now the job you're working on.`);
+    });
+
+    const t = $("#chat-input");
+    t.addEventListener("input", () => autoGrow(t));
+    t.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendMessage(t.value); } });
+    $("#chat-form").addEventListener("submit", e => { e.preventDefault(); sendMessage(t.value); });
+    $("#chat-stop").addEventListener("click", () => { if (controller) controller.abort(); });
+    $("#chat-clear").addEventListener("click", async () => {
+      if (state.chat.length && !(await ask("Start a new chat? This clears the conversation. Your skills, experience, jobs and resumes stay.", "New chat"))) return;
+      if (controller) controller.abort();
+      state.chat = []; clearNotices(); save(); renderChat();
+    });
+    $("#chat-download").addEventListener("click", () => { if (!state.chat.length) { announce("There's no chat to save yet.", true); return; } download(`career-coach-chat-${today()}.md`, chatMarkdown(), "text/markdown"); });
+
+    openSetup(!AI.isReady());
+    if (AI.isReady()) models(AI.settings.provider).then(renderModelSelect).catch(() => { /* shown later */ });
+  }
+  function renderCoach() { renderResumes(); renderCoachJobs(); renderChat(true); if (AI) renderAiStatus(); }
+
   /* ---------- Events ---------- */
   function formData(form) {
     const o = {}; for (const e of form.elements) if (e.name) o[e.name] = e.value.trim(); return o;
@@ -878,6 +1710,7 @@ My request: [Replace this with what you want, for example: "Interview me one que
       });
       if (focus) tab.focus();
       if (tab.id === "tab-dashboard") renderDashboard();
+      if (tab.id === "tab-coach") { const log = $("#chat-log"); if (log) log.scrollTop = log.scrollHeight; }
     }
     tabs.forEach((t, i) => {
       t.addEventListener("click", () => select(t));
@@ -954,7 +1787,14 @@ My request: [Replace this with what you want, for example: "Interview me one que
     document.addEventListener("click", async e => {
       const t = e.target.closest("button"); if (!t) return;
       const a = n => t.getAttribute(n);
-      if (a("data-edit-skill")) { const s = state.skills.find(x => x.id === a("data-edit-skill")); setForm($("#skill-form"), s); $("#skill-form").elements.name.focus(); }
+      if (a("data-quick")) quick(a("data-quick"));
+      else if (a("data-goto")) selectTab(document.getElementById(a("data-goto")), true);
+      else if (a("data-resume-scan")) { selectTab($("#tab-coach")); scanResume(a("data-resume-scan")); }
+      else if (a("data-resume-del")) {
+        const r = state.resumes.find(x => x.id === a("data-resume-del"));
+        if (r && await ask(`Remove ${r.name}? Skills you already added stay in your bank.`, "Remove")) { state.resumes = state.resumes.filter(x => x !== r); save(); renderAll(); announce(`Removed ${r.name}.`); }
+      }
+      else if (a("data-edit-skill")) { const s = state.skills.find(x => x.id === a("data-edit-skill")); setForm($("#skill-form"), s); $("#skill-form").elements.name.focus(); }
       else if (a("data-del-skill")) { const s = state.skills.find(x => x.id === a("data-del-skill")); if (await ask(`Delete the skill "${s.name}"?`, "Delete")) { state.skills = state.skills.filter(x => x !== s); save(); renderAll(); announce("Deleted."); } }
       else if (a("data-edit-exp")) { const x = state.experiences.find(v => v.id === a("data-edit-exp")); setForm($("#exp-form"), x); $("#exp-form").elements.title.focus(); }
       else if (a("data-del-exp")) { const x = state.experiences.find(v => v.id === a("data-del-exp")); if (await ask(`Delete "${x.title}"?`, "Delete")) { state.experiences = state.experiences.filter(v => v !== x); save(); renderAll(); announce("Deleted."); } }
@@ -975,7 +1815,13 @@ My request: [Replace this with what you want, for example: "Interview me one que
         announce(hadFile ? "Loaded the example student. This browser stopped saving to your data file, so the example won't overwrite it. Open your file again when you're done." : "Loaded the example student, Jordan Rivera.");
       }
       else if (a("data-action") === "clear-all") {
-        if (await ask("Erase your skills, experience and jobs from this browser? Use this on a shared computer when you're done. Your data file isn't changed.", "Erase everything")) { disconnectFile(); state = emptyState(); persistLocal(); renderAll(); updateSaveBar(); announce("Erased from this browser. Your data file, if you have one, wasn't changed."); }
+        if (await ask("Erase your skills, experience, jobs, resumes, chat and AI key from this browser? Use this on a shared computer when you're done. Your data file isn't changed.", "Erase everything")) {
+          if (controller) controller.abort();
+          if (AI) { AI.forgetAllKeys(); AI.resetSettings(); }
+          modelCache = {}; meta.coachJob = ""; saveMeta(); clearNotices();
+          disconnectFile(); state = emptyState(); persistLocal(); renderAll(); updateSaveBar(); openSetup(true);
+          announce("Erased from this browser, including your AI key. Your data file, if you have one, wasn't changed.");
+        }
       }
       else if (a("data-action") === "export-json") downloadDataFile();
       else if (a("data-action") === "file-new") fileNew();
@@ -1003,12 +1849,15 @@ My request: [Replace this with what you want, for example: "Interview me one que
     window.addEventListener("focus", checkFileChanged);
     document.addEventListener("visibilitychange", () => { if (!document.hidden) checkFileChanged(); });
 
+    initCoach();
     renderAll();
     restoreFileOnStart();
   }
 
   // Exposed for automated tests only.
-  window.CareerLaunchpad = { matchJob, normalize, masterBankMarkdown, jobsCsv, aiBundle, extractJson, reviewReturn, applyReturn, fileText, get state() { return state; }, get meta() { return meta; } };
+  window.CareerLaunchpad = { matchJob, normalize, masterBankMarkdown, jobsCsv, aiBundle, extractJson, reviewReturn, applyReturn, fileText,
+    redactor, guessName, coachSystem, splitUpdates, planUpdates, applyOps, markdown, historyForApi, sendMessage, scanResume, addResumeFiles, quick,
+    get state() { return state; }, get meta() { return meta; } };
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
 })();
