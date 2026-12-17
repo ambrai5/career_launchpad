@@ -1,0 +1,8 @@
+# Never commit personal backups or exports
+career-launchpad-backup-*.json
+master-resume-bank-*.md
+job-tracker-*.csv
+# Data files stay out of the class template. Students who keep data in their own
+# PRIVATE repo can delete the next line (see my-data/README.md).
+my-data/*.json
+career-data.json

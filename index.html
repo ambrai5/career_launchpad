@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Career Launchpad: skills, jobs and applications</title>
+  <meta name="description" content="A free, private job search toolkit for IT and cybersecurity students: skills bank, job match, AI prompt builder, application tracker and dashboard.">
+  <meta name="claude:search" content="A job search app for IT and cybersecurity students. Students build a skills bank and experience log, save job postings, check keyword matches, build AI prompts to tailor resumes, and track applications on a dashboard with a funnel and weekly chart. Like a personal job tracker and resume helper in one page.">
+  <link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="site-header">
+    <div class="brand">
+      <h1>Career Launchpad</h1>
+      <p class="tagline">Your skills bank, job matches and application tracker. Your data stays in a file you own.</p>
+    </div>
+    <nav aria-label="Sections">
+      <div role="tablist" id="tabs">
+        <button role="tab" id="tab-dashboard" aria-controls="panel-dashboard" aria-selected="true">Dashboard</button>
+        <button role="tab" id="tab-skills" aria-controls="panel-skills" aria-selected="false" tabindex="-1">Skills</button>
+        <button role="tab" id="tab-experience" aria-controls="panel-experience" aria-selected="false" tabindex="-1">Experience</button>
+        <button role="tab" id="tab-jobs" aria-controls="panel-jobs" aria-selected="false" tabindex="-1">Jobs</button>
+        <button role="tab" id="tab-ai" aria-controls="panel-ai" aria-selected="false" tabindex="-1">AI helper</button>
+        <button role="tab" id="tab-data" aria-controls="panel-data" aria-selected="false" tabindex="-1">My data</button>
+      </div>
+    </nav>
+  </header>
+
+  <div id="save-bar" class="save-bar">
+    <span id="save-state">Checking where your data is saved…</span>
+    <button type="button" class="small" id="save-bar-action" hidden></button>
+  </div>
+  <div id="status" class="status" role="status" aria-live="polite"></div>
+
+  <main id="main">
+    <!-- DASHBOARD -->
+    <section role="tabpanel" id="panel-dashboard" aria-labelledby="tab-dashboard">
+      <h2>Dashboard</h2>
+      <div id="welcome" class="card welcome" hidden>
+        <h3>Start here</h3>
+        <ol>
+          <li>Add your skills and experience, or paste your resume into the <strong>AI helper</strong> and use the <em>Skills interview</em> prompt.</li>
+          <li>Save jobs you find on the <strong>Jobs</strong> tab and paste in each job description.</li>
+          <li>Check your match, then build a tailored resume with the <strong>AI helper</strong>.</li>
+          <li>Keep your data in a file you own: on <strong>My data</strong>, create or open your <code>career-data.json</code> file.</li>
+        </ol>
+        <p>Want to see how it looks first? <button type="button" class="link-button" data-action="load-sample">Load the example student</button></p>
+      </div>
+      <div class="stat-grid" id="stat-grid"></div>
+      <div class="dash-grid">
+        <div class="card">
+          <h3>Application funnel</h3>
+          <div id="funnel"></div>
+        </div>
+        <div class="card">
+          <h3>Applications per week</h3>
+          <div id="weekly"></div>
+        </div>
+        <div class="card">
+          <h3>Follow-ups due</h3>
+          <div id="followups"></div>
+        </div>
+        <div class="card">
+          <h3>Skills employers keep asking for</h3>
+          <p class="hint">Keywords from your saved job descriptions that aren't in your skills bank yet.</p>
+          <div id="gaps"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SKILLS -->
+    <section role="tabpanel" id="panel-skills" aria-labelledby="tab-skills" hidden>
+      <h2>Skills bank</h2>
+      <p class="hint">List everything you can do, with proof. Proof can be a class lab, a home project, a job or a certification.</p>
+      <form id="skill-form" class="card form-grid">
+        <input type="hidden" name="id">
+        <label>Skill <input name="name" required placeholder="For example: Wireshark"></label>
+        <label>Type
+          <select name="category">
+            <option value="technical">Technical</option>
+            <option value="tool">Tool or software</option>
+            <option value="certification">Certification</option>
+            <option value="professional">Professional (communication, teamwork)</option>
+          </select>
+        </label>
+        <label>Level
+          <select name="level">
+            <option value="learning">Learning it</option>
+            <option value="comfortable">Comfortable</option>
+            <option value="strong">Strong, can teach it</option>
+          </select>
+        </label>
+        <label class="wide">Proof (where you used it)
+          <input name="evidence" placeholder="For example: CIS 105 packet capture lab, home lab firewall">
+        </label>
+        <div class="form-actions wide">
+          <button type="submit" class="primary">Save skill</button>
+          <button type="reset">Clear form</button>
+        </div>
+      </form>
+      <div id="skill-list"></div>
+    </section>
+
+    <!-- EXPERIENCE -->
+    <section role="tabpanel" id="panel-experience" aria-labelledby="tab-experience" hidden>
+      <h2>Experience log</h2>
+      <p class="hint">Labs, classes, jobs, internships, volunteering, CTFs and things you built at home all count.</p>
+      <form id="exp-form" class="card form-grid">
+        <input type="hidden" name="id">
+        <label>Type
+          <select name="type">
+            <option value="class-lab">Class or lab</option>
+            <option value="job">Job</option>
+            <option value="internship">Internship</option>
+            <option value="home-lab">Home lab or personal project</option>
+            <option value="ctf">CTF or competition</option>
+            <option value="volunteer">Volunteer</option>
+            <option value="certification">Certification</option>
+            <option value="military">Military</option>
+          </select>
+        </label>
+        <label>Title <input name="title" required placeholder="For example: Home network segmentation lab"></label>
+        <label>Where <input name="org" placeholder="For example: Mesa Community College"></label>
+        <label>Start <input name="start" type="month"></label>
+        <label>End <input name="end" type="month"> </label>
+        <label class="wide">What you did, in plain words
+          <textarea name="description" rows="3" placeholder="Describe the problem, what you did and what happened."></textarea>
+        </label>
+        <label class="wide">Resume bullets (one per line)
+          <textarea name="bullets" rows="4" placeholder="Configured pfSense firewall rules to isolate IoT devices on a separate VLAN"></textarea>
+        </label>
+        <label class="wide">Skills used (separate with commas)
+          <input name="skills" placeholder="pfSense, VLANs, firewall rules, documentation">
+        </label>
+        <div class="form-actions wide">
+          <button type="submit" class="primary">Save experience</button>
+          <button type="reset">Clear form</button>
+        </div>
+      </form>
+      <div id="exp-list"></div>
+    </section>
+
+    <!-- JOBS -->
+    <section role="tabpanel" id="panel-jobs" aria-labelledby="tab-jobs" hidden>
+      <h2>Jobs</h2>
+      <details class="card">
+        <summary><strong>Find jobs</strong>: open job board searches built from your skills</summary>
+        <div class="form-grid">
+          <label>Keywords <input id="search-keywords" placeholder="For example: SOC analyst"></label>
+          <label>Location <input id="search-location" placeholder="For example: Phoenix, AZ"></label>
+        </div>
+        <p class="hint">Links open the job board's own search in a new tab. This app doesn't collect jobs for you; copy the ones you like back here.</p>
+        <ul id="board-links" class="board-links"></ul>
+      </details>
+
+      <form id="job-form" class="card form-grid">
+        <input type="hidden" name="id">
+        <label>Job title <input name="title" required></label>
+        <label>Company <input name="company" required></label>
+        <label>Link to posting <input name="url" type="url" placeholder="https://"></label>
+        <label>Location <input name="location" placeholder="Remote, Tempe, hybrid..."></label>
+        <label>Status
+          <select name="status" id="job-status-select"></select>
+        </label>
+        <label>How interested are you?
+          <select name="interest">
+            <option value="5">Very</option>
+            <option value="4">Quite</option>
+            <option value="3" selected>Somewhat</option>
+            <option value="2">A little</option>
+            <option value="1">Not really</option>
+          </select>
+        </label>
+        <label>Date applied <input name="dateApplied" type="date"></label>
+        <label>Follow up on <input name="followUp" type="date"></label>
+        <label>Where you found it <input name="source" placeholder="LinkedIn, Handshake, career fair..."></label>
+        <label>Resume version sent <input name="resumeVersion" placeholder="For example: SOC-v2"></label>
+        <label class="wide">Job description (paste the whole posting)
+          <textarea name="description" rows="6"></textarea>
+        </label>
+        <label class="wide">Notes <textarea name="notes" rows="2"></textarea></label>
+        <div class="form-actions wide">
+          <button type="submit" class="primary">Save job</button>
+          <button type="button" id="check-match">Check my match</button>
+          <button type="reset">Clear form</button>
+        </div>
+        <div id="match-result" class="wide" aria-live="polite"></div>
+      </form>
+
+      <div class="toolbar">
+        <label>Show
+          <select id="job-filter"><option value="all">All jobs</option></select>
+        </label>
+        <label>Sort by
+          <select id="job-sort">
+            <option value="updated">Recently updated</option>
+            <option value="match">Best match</option>
+            <option value="interest">Most interested</option>
+            <option value="followUp">Follow-up date</option>
+          </select>
+        </label>
+      </div>
+      <div id="job-list"></div>
+    </section>
+
+    <!-- AI HELPER -->
+    <section role="tabpanel" id="panel-ai" aria-labelledby="tab-ai" hidden>
+      <h2>AI helper</h2>
+      <p class="hint">This builds a prompt from your saved data. Copy it into any AI chat you use (ChatGPT, Claude, Copilot or another), or use the worksheets in the guides folder if you'd rather not use AI. Always check what the AI writes before you use it.</p>
+      <div class="card form-grid">
+        <label>What do you want help with?
+          <select id="prompt-type"></select>
+        </label>
+        <label id="prompt-job-label">For which job?
+          <select id="prompt-job"></select>
+        </label>
+        <label class="wide" id="prompt-extra-label">Paste here
+          <textarea id="prompt-extra" rows="5"></textarea>
+        </label>
+        <p id="prompt-desc" class="hint wide"></p>
+        <div class="form-actions wide">
+          <button type="button" class="primary" id="build-prompt">Build prompt</button>
+          <button type="button" id="copy-prompt">Copy prompt</button>
+        </div>
+      </div>
+      <label for="prompt-output" class="output-label">Your prompt</label>
+      <textarea id="prompt-output" rows="16" readonly></textarea>
+      <p class="privacy-note">Privacy check: the prompt uses "the student" instead of your name and leaves out your contact details. Don't paste anyone else's personal information, and use your own personal AI account.</p>
+      <div class="card" id="ai-roundtrip">
+        <h3>Work on all your data with your AI</h3>
+        <p class="hint">Step 1 copies your whole skills bank, experience log and job tracker for any AI chat, with instructions it can follow. Ask it to add, fix or reorganize anything. Step 2 brings its updated version back here, after you review the changes.</p>
+        <div class="form-actions">
+          <button type="button" class="primary" id="copy-bundle">Step 1: Copy everything for my AI</button>
+        </div>
+        <label for="ai-return" class="output-label">Step 2: Paste the AI's reply here (the whole reply is fine)</label>
+        <textarea id="ai-return" rows="6"></textarea>
+        <div class="form-actions">
+          <button type="button" id="review-return">Review changes</button>
+        </div>
+        <div id="return-review" aria-live="polite"></div>
+      </div>
+      <div class="card">
+        <h3>Tailored resume starter (no AI needed)</h3>
+        <p class="hint">Pick a job above, then press this. It ranks your experience by how well it matches that job.</p>
+        <button type="button" id="build-starter">Build resume starter</button>
+        <textarea id="starter-output" rows="12" readonly aria-label="Tailored resume starter"></textarea>
+      </div>
+    </section>
+
+    <!-- DATA -->
+    <section role="tabpanel" id="panel-data" aria-labelledby="tab-data" hidden>
+      <h2>My data</h2>
+      <div class="card">
+        <h3>About you (optional)</h3>
+        <form id="profile-form" class="form-grid">
+          <label>Your name <input name="name" autocomplete="name"></label>
+          <label>Roles you want <input name="targetRoles" placeholder="SOC analyst, help desk, IT support"></label>
+          <label>Where you want to work <input name="location" placeholder="Phoenix area or remote"></label>
+          <label class="wide">Short summary <textarea name="summary" rows="3"></textarea></label>
+          <div class="form-actions wide"><button type="submit" class="primary">Save</button></div>
+        </form>
+      </div>
+      <div class="card">
+        <h3>Your data file</h3>
+        <p>Everything you enter is kept in one file you own, called <code>career-data.json</code>. Keep it somewhere that's yours: your personal Google Drive or OneDrive folder, a USB drive, or a private GitHub repository. Any AI tool or coding agent can read it, and you can open it on any computer.</p>
+        <p id="file-support" class="hint"></p>
+        <div class="form-actions">
+          <button type="button" class="primary" data-action="file-new">Create my data file</button>
+          <button type="button" data-action="file-open">Open my data file</button>
+          <button type="button" data-action="file-save">Save to my data file</button>
+          <button type="button" data-action="file-forget" id="file-forget" hidden>Stop using this file</button>
+        </div>
+        <details>
+          <summary>Other ways to move your data</summary>
+          <div class="form-actions">
+            <label class="file-button">Load a data file <input type="file" id="import-file" accept="application/json,.json"></label>
+            <button type="button" data-action="export-json">Download a copy (.json)</button>
+            <button type="button" data-action="copy-json">Copy data as text</button>
+          </div>
+          <label for="paste-json" class="output-label">Or paste data text here</label>
+          <textarea id="paste-json" rows="4"></textarea>
+          <div class="form-actions"><button type="button" data-action="paste-json">Load pasted data</button></div>
+        </details>
+      </div>
+      <div class="card">
+        <h3>Readable copies</h3>
+        <div class="form-actions">
+          <button type="button" data-action="export-md">Download master resume bank (.md)</button>
+          <button type="button" data-action="export-csv">Download job tracker (.csv)</button>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Example and reset</h3>
+        <div class="form-actions">
+          <button type="button" data-action="load-sample">Load the example student</button>
+          <button type="button" class="danger" data-action="clear-all">Erase from this browser</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="ask-dialog" aria-labelledby="ask-text">
+    <form method="dialog">
+      <p id="ask-text"></p>
+      <div class="form-actions">
+        <button value="yes" id="ask-yes" class="primary">Yes</button>
+        <button value="no">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <footer class="site-footer">
+    <p>Career Launchpad has no account, no server and no tracking. Your data stays in your own file and browser. See the guides folder for the student guide, no-AI worksheet and privacy notes.</p>
+  </footer>
+
+  <script src="assets/sample-data.js"></script>
+  <script src="assets/app.js"></script>
+</body>
+</html>
